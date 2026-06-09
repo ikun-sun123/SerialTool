@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>串口调试助手</title>
+    <!-- ECharts CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #eef2fa;
+            font-family: 'Segoe UI', 'Roboto', system-ui, -apple-system, sans-serif;
+            padding: 24px;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .card {
+            max-width: 1400px;
+            width: 100%;
+            background: #ffffff;
+            border-radius: 32px;
+            box-shadow: 0 20px 35px -12px rgba(0, 0, 0, 0.12);
+            overflow: hidden;
+        }
+
+        /* 顶部配置栏 */
+        .config-bar {
+            background: #f8fafd;
+            padding: 20px 28px;
+            border-bottom: 1px solid #e9edf2;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            gap: 24px;
+            row-gap: 16px;
+        }
+
+        .param-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .param-group label {
+            font-size: 0.7rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #5b6e8c;
+        }
+
+        .param-group select, .param-group button {
+            background: white;
+            border: 1px solid #cfdfed;
+            border-radius: 60px;
+            padding: 8px 16px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: #1e2a3e;
+            cursor: pointer;
+            transition: 0.2s;
+            outline: none;
+            min-width: 100px;
+        }
+
+        .param-group select:hover, .param-group button:hover {
+            border-color: #7c9bc0;
+            background: #fefefe;
+        }
+
+        .connect-btn {
+            background: #1e6f3f;
+            border-color: #1e6f3f;
+            color: white;
+            font-weight: 600;
+            padding: 8px 28px;
+        }
+
+        .connect-btn.disconnected {
+            background: #1e6f3f;
+        }
+
+        .connect-btn.connected {
+            background: #b91c1c;
+            border-color: #b91c1c;
+        }
+
+        .status-badge {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: #f1f5f9;
+            padding: 5px 16px;
+            border-radius: 60px;
+            font-size: 0.8rem;
+        }
+
+        .led {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #94a3b8;
+        }
+
+        .led.green {
+            background: #2ba150;
+            box-shadow: 0 0 4px #2ba150;
+        }
+
+        /* 模式切换卡片 */
+        .mode-selector {
+            background: #ffffff;
+            padding: 12px 28px;
+            border-bottom: 1px solid #eef2f8;
+            display: flex;
+            gap: 32px;
+        }
+
+        .mode-option {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            cursor: pointer;
+            font-weight: 500;
+            color: #2c3e4e;
+            padding: 6px 0;
+        }
+
+        .mode-option input[type="radio"] {
+            width: 18px;
+            height: 18px;
+            accent-color: #2c6e9e;
+            cursor: pointer;
+        }
+
+        .mode-option span {
+            font-size: 1rem;
+        }
+
+        /* 主内容区域 - 固定结构：上部滚动区域 + 底部输入栏 */
+        .main-area {
+            display: flex;
+            flex-direction: column;
+            height: 520px;
+        }
+
+        /* 滚动内容区（对话框 或 折线图 动态切换） */
+        .scroll-content {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px 24px;
+            background: #ffffff;
+        }
+
+        /* 对话框消息列表样式 */
+        .messages-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .msg-bubble {
+            max-width: 80%;
+            padding: 8px 14px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-family: 'SF Mono', 'JetBrains Mono', monospace;
+            word-break: break-word;
+            line-height: 1.4;
+        }
+
+        .msg-received {
+            align-self: flex-start;
+            background: #eef3fc;
+            color: #1f2a3e;
+            border-bottom-left-radius: 4px;
+        }
+
+        .msg-sent {
+            align-self: flex-end;
+            background: #2c6e9e;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+
+        .msg-system {
+            align-self: center;
+            background: #f1f3f7;
+            color: #5b6f8c;
+            font-size: 0.7rem;
+            max-width: 90%;
+            text-align: center;
+            font-style: italic;
+        }
+
+        .msg-time {
+            font-size: 0.6rem;
+            opacity: 0.7;
+            margin-top: 4px;
+            display: block;
+        }
+
+        /* 折线图容器（在滚动区域内） */
+        .chart-wrapper {
+            width: 100%;
+            height: 100%;
+            min-height: 360px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        /* 提取字段配置栏 - 紧凑放在图表上方 */
+        .extract-bar {
+            background: #f9fbfd;
+            border-radius: 20px;
+            padding: 12px 16px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 16px;
+            border: 1px solid #eef2f8;
+        }
+
+        .extract-label {
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: #4c6a8c;
+        }
+
+        .dynamic-fields {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            flex: 1;
+        }
+
+        .field-tag {
+            background: white;
+            border-radius: 40px;
+            padding: 4px 10px 4px 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid #cfdfed;
+            font-size: 0.75rem;
+        }
+
+        .field-tag input {
+            border: none;
+            background: transparent;
+            width: 65px;
+            font-weight: 500;
+            outline: none;
+            padding: 4px 0;
+            font-size: 0.75rem;
+        }
+
+        .remove-field {
+            background: none;
+            border: none;
+            font-size: 1.1rem;
+            cursor: pointer;
+            color: #9aaebf;
+            line-height: 1;
+        }
+
+        .add-field-btn {
+            background: #eef3fc;
+            border: none;
+            border-radius: 40px;
+            padding: 5px 14px;
+            font-size: 0.7rem;
+            cursor: pointer;
+        }
+
+        .chart-box {
+            flex: 1;
+            min-height: 260px;
+            background: #fefefe;
+            border-radius: 20px;
+            border: 1px solid #eef2f8;
+            padding: 8px;
+        }
+
+        #echartGraph {
+            width: 100%;
+            height: 100%;
+        }
+
+        .chart-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+
+        .small-btn {
+            background: #f1f5f9;
+            border: none;
+            border-radius: 30px;
+            padding: 5px 12px;
+            font-size: 0.65rem;
+            cursor: pointer;
+        }
+
+        /* 底部输入栏 - 始终显示 */
+        .input-footer {
+            padding: 14px 24px;
+            border-top: 1px solid #e9edf2;
+            background: #ffffff;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        #messageInput {
+            flex: 1;
+            border: 1px solid #cfdfed;
+            border-radius: 60px;
+            padding: 12px 18px;
+            font-family: monospace;
+            font-size: 0.85rem;
+            outline: none;
+            transition: 0.2s;
+        }
+
+        #messageInput:focus {
+            border-color: #2c6e9e;
+            box-shadow: 0 0 0 2px rgba(44,110,158,0.1);
+        }
+
+        .send-btn {
+            background: #2c6e9e;
+            border: none;
+            border-radius: 60px;
+            padding: 8px 28px;
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .send-btn:hover {
+            background: #1f577f;
+        }
+
+        .hidden-content {
+            display: none;
+        }
+
+        footer {
+            background: #fafcff;
+            padding: 10px 28px;
+            border-top: 1px solid #e9edf2;
+            font-size: 0.7rem;
+            color: #7a8ea8;
+            text-align: center;
+        }
+
+        .clear-btn {
+            background: none;
+            border: none;
+            font-size: 0.7rem;
+            color: #8ba0bc;
+            cursor: pointer;
+            padding: 4px 12px;
+            border-radius: 30px;
+            margin-left: auto;
+        }
+
+        .clear-btn:hover {
+            background: #f0f3f8;
+            color: #b91c1c;
+        }
+
+        .dialog-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #eef2f8;
+        }
+        .dialog-header span {
+            font-weight: 600;
+            color: #2c3e50;
+        }
+    </style>
+</head>
+<body>
+<div class="card">
+    <!-- 顶部配置栏 -->
+    <div class="config-bar">
+        <div class="param-group">
+            <label>⚡ 波特率</label>
+            <select id="baudRate">
+                <option value="9600">9600</option>
+                <option value="19200">19200</option>
+                <option value="38400">38400</option>
+                <option value="57600">57600</option>
+                <option value="115200" selected>115200</option>
+            </select>
+        </div>
+        <div class="param-group">
+            <label>🔢 数据位</label>
+            <select id="dataBits"><option value="8" selected>8</option><option value="7">7</option></select>
+        </div>
+        <div class="param-group">
+            <label>🛑 停止位</label>
+            <select id="stopBits"><option value="1" selected>1</option><option value="2">2</option></select>
+        </div>
+        <div class="param-group">
+            <label>✅ 校验位</label>
+            <select id="parity"><option value="none" selected>None</option><option value="even">Even</option><option value="odd">Odd</option></select>
+        </div>
+        <div class="param-group">
+            <label>🔌 控制</label>
+            <button id="connectActionBtn" class="connect-btn disconnected">连接</button>
+        </div>
+        <div class="status-badge">
+            <span class="led" id="statusLed"></span>
+            <span id="statusText">未连接</span>
+        </div>
+    </div>
+
+    <!-- 模式切换单选框 -->
+    <div class="mode-selector">
+        <label class="mode-option">
+            <input type="radio" name="viewMode" value="dialog" checked> <span>💬 对话框</span>
+        </label>
+        <label class="mode-option">
+            <input type="radio" name="viewMode" value="chart"> <span>📈 折线图</span>
+        </label>
+    </div>
+
+    <!-- 主区域：滚动内容区 + 底部固定输入栏 -->
+    <div class="main-area">
+        <!-- 滚动内容区：对话框 或 折线图 动态切换 -->
+        <div class="scroll-content" id="scrollContent">
+            <!-- 对话框模式内容 -->
+            <div id="dialogContent">
+                <div class="dialog-header">
+                    <span>📨 串口对话记录</span>
+                    <button id="clearDialogBtn" class="clear-btn">清空记录</button>
+                </div>
+                <div class="messages-list" id="messageList">
+                    <div class="msg-bubble msg-system">✨ 就绪，点击「连接」按钮选择串口设备</div>
+                </div>
+            </div>
+
+            <!-- 折线图模式内容（初始隐藏） -->
+            <div id="chartContent" style="display: none; height: 100%;">
+                <div class="chart-wrapper">
+                    <div class="extract-bar">
+                        <span class="extract-label">📊 提取字段:</span>
+                        <div class="dynamic-fields" id="dynamicFieldsArea"></div>
+                        <button id="addFieldBtn" class="add-field-btn">+ 添加字段</button>
+                        <button id="resetDefaultFields" class="small-btn" style="background:#eef3fc;">重置(a,b)</button>
+                        <button id="clearChartBtn" class="small-btn" style="background:#fee2e2;">清空图表</button>
+                    </div>
+                    <div class="chart-box">
+                        <div id="echartGraph"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部输入栏 - 两个模式共用 -->
+        <div class="input-footer">
+            <input type="text" id="messageInput" placeholder="输入发送内容">
+            <button id="sendMsgBtn" class="send-btn">发送</button>
+        </div>
+    </div>
+    <footer>💡 点击「连接」弹出系统串口选择窗口，支持 key=value 或 JSON 格式，折线图可动态添加任意字段</footer>
+</div>
+
+<script>
+    // ------------------------------ 串口全局 ------------------------------
+    let port = null;
+    let reader = null;
+    let writer = null;
+    let isConnected = false;
+    
+    // 数据缓冲区 - 用于处理跨 chunk 的不完整数据
+    let receiveBuffer = '';
+
+    // DOM 元素
+    const baudRateSelect = document.getElementById('baudRate');
+    const dataBitsSelect = document.getElementById('dataBits');
+    const stopBitsSelect = document.getElementById('stopBits');
+    const paritySelect = document.getElementById('parity');
+    const connectBtn = document.getElementById('connectActionBtn');
+    const statusLed = document.getElementById('statusLed');
+    const statusText = document.getElementById('statusText');
+    const sendMsgBtn = document.getElementById('sendMsgBtn');
+    const messageInput = document.getElementById('messageInput');
+    const messageListDiv = document.getElementById('messageList');
+    const clearDialogBtn = document.getElementById('clearDialogBtn');
+
+    // 模式切换
+    const radioDialog = document.querySelector('input[value="dialog"]');
+    const radioChart = document.querySelector('input[value="chart"]');
+    const dialogContent = document.getElementById('dialogContent');
+    const chartContent = document.getElementById('chartContent');
+
+    // 折线图元素
+    let chartInstance = null;
+    const dynamicFieldsArea = document.getElementById('dynamicFieldsArea');
+    const addFieldBtn = document.getElementById('addFieldBtn');
+    const clearChartBtn = document.getElementById('clearChartBtn');
+    const resetDefaultFieldsBtn = document.getElementById('resetDefaultFields');
+
+    // 折线图数据结构
+    let fields = [];
+    let nextFieldId = 3;
+    let chartXLabels = [];
+    let rawXValues = [];
+    const MAX_POINTS = 50;
+    const colorPalette = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#ec489a', '#06b6d4', '#ef4444', '#84cc16', '#f59e0b'];
+
+    // 对话框添加消息
+    function appendMessage(text, type = 'received', isSystem = false) {
+        const bubble = document.createElement('div');
+        bubble.className = `msg-bubble ${type === 'sent' ? 'msg-sent' : (isSystem ? 'msg-system' : 'msg-received')}`;
+        const time = new Date().toLocaleTimeString();
+        bubble.innerHTML = `${escapeHtml(text)}<span class="msg-time">${time}</span>`;
+        messageListDiv.appendChild(bubble);
+        bubble.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    function addSystemMessage(msg) { appendMessage(msg, 'received', true); }
+    function addSentMessage(msg) { appendMessage(msg, 'sent'); }
+    function addReceivedMessage(msg) { appendMessage(msg, 'received'); }
+    function escapeHtml(str) { return str.replace(/[&<>]/g, (m) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;' }[m])); }
+
+    // 提取键值对
+    function parseKeyValueMap(str) {
+        try {
+            const obj = JSON.parse(str.trim());
+            if (obj && typeof obj === 'object') {
+                const map = new Map();
+                for (let [k, v] of Object.entries(obj)) {
+                    if (!isNaN(parseFloat(v))) map.set(k, parseFloat(v));
+                    else map.set(k, v);
+                }
+                return map;
+            }
+        } catch(e) {}
+        const map = new Map();
+        const regex = /([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([+-]?\d*\.?\d+)/g;
+        let m;
+        while ((m = regex.exec(str)) !== null) {
+            map.set(m[1], parseFloat(m[2]));
+        }
+        return map;
+    }
+
+    // 更新折线图UI
+    function updateChart() {
+        if (!chartInstance) return;
+        const series = fields.map(f => ({
+            name: f.name,
+            type: 'line',
+            data: f.data.slice(),
+            smooth: false,
+            lineStyle: { width: 2, color: f.color },
+            symbol: 'circle',
+            symbolSize: 5
+        }));
+        const xData = chartXLabels.length ? chartXLabels : Array.from({ length: (fields[0]?.data.length || 0) }, (_,i)=>(i+1).toString());
+        chartInstance.setOption({
+            xAxis: { data: xData, name: '采样点' },
+            series: series,
+            legend: { data: fields.map(f => f.name), left: 'left' }
+        });
+    }
+
+    // 接收数据时向折线图推送
+    function pushToChart(dataMap) {
+        if (fields.length === 0) return false;
+        let anyValid = false;
+        for (let f of fields) {
+            let val = dataMap.get(f.name);
+            if (val !== undefined && typeof val === 'number' && !isNaN(val)) {
+                f.data.push(val);
+                anyValid = true;
+            } else {
+                f.data.push(null);
+            }
+            while (f.data.length > MAX_POINTS) f.data.shift();
+        }
+        if (!anyValid) return false;
+
+        // X轴使用序号
+        chartXLabels.push((chartXLabels.length + 1).toString());
+        while (chartXLabels.length > MAX_POINTS) chartXLabels.shift();
+        updateChart();
+        return true;
+    }
+
+    // 重置图表数据
+    function resetChartData() {
+        for (let f of fields) f.data = [];
+        chartXLabels = [];
+        rawXValues = [];
+        if (chartInstance) {
+            chartInstance.setOption({ xAxis: { data: [] }, series: fields.map(f => ({ name: f.name, data: [] })) });
+        }
+        addSystemMessage("📊 折线图数据已清空");
+    }
+
+    // 动态渲染字段UI
+    function renderFieldsUI() {
+        dynamicFieldsArea.innerHTML = '';
+        fields.forEach((field, idx) => {
+            const tag = document.createElement('div');
+            tag.className = 'field-tag';
+            tag.innerHTML = `
+                <input type="text" value="${escapeHtml(field.name)}" class="field-name-input" data-idx="${idx}" style="width:70px;">
+                <div style="width:14px;height:14px;border-radius:50%;background:${field.color};"></div>
+                <button class="remove-field" data-name="${field.name}">✕</button>
+            `;
+            dynamicFieldsArea.appendChild(tag);
+        });
+        document.querySelectorAll('.field-name-input').forEach(inp => {
+            inp.addEventListener('change', (e) => {
+                const idx = parseInt(e.target.dataset.idx);
+                const newName = e.target.value.trim();
+                if (newName && !fields.some((f, i) => i !== idx && f.name === newName)) {
+                    fields[idx].name = newName;
+                    updateChart();
+                    addSystemMessage(`字段重命名为 "${newName}"`);
+                } else if (!newName) {
+                    e.target.value = fields[idx].name;
+                } else {
+                    addSystemMessage("字段名重复");
+                    e.target.value = fields[idx].name;
+                }
+            });
+        });
+        document.querySelectorAll('.remove-field').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const name = btn.dataset.name;
+                fields = fields.filter(f => f.name !== name);
+                if (fields.length === 0) {
+                    fields.push({ id: 1, name: 'a', color: '#f97316', data: [] });
+                }
+                renderFieldsUI();
+                resetChartData();
+                addSystemMessage(`已删除 ${name}`);
+            });
+        });
+    }
+
+    function addNewField() {
+        const newId = nextFieldId++;
+        const newColor = colorPalette[fields.length % colorPalette.length];
+        const newName = `val${newId}`;
+        fields.push({ id: newId, name: newName, color: newColor, data: [] });
+        renderFieldsUI();
+        resetChartData();
+        addSystemMessage(`➕ 新增字段: ${newName}`);
+    }
+
+    function resetDefaultFields() {
+        fields = [];
+        nextFieldId = 3;
+        fields.push({ id: 1, name: 'a', color: '#f97316', data: [] });
+        fields.push({ id: 2, name: 'b', color: '#3b82f6', data: [] });
+        renderFieldsUI();
+        resetChartData();
+        addSystemMessage("字段重置为 a, b");
+    }
+
+    // 处理完整的消息行（修复换行异常的核心）
+    function processCompleteLine(line) {
+        if (!line || line.trim() === '') return;
+        const trimmedLine = line.trim();
+        addReceivedMessage(trimmedLine);
+        if (radioChart.checked && fields.length > 0) {
+            const kv = parseKeyValueMap(trimmedLine);
+            if (kv.size) pushToChart(kv);
+        }
+    }
+
+    // 处理接收到的串口数据（带缓冲区，解决分包问题）
+    function handleReceivedChunk(chunk) {
+        // 将新数据追加到缓冲区
+        receiveBuffer += chunk;
+        
+        // 按行分割：支持 \r\n, \n, \r
+        let lines = receiveBuffer.split(/\r?\n|\r/);
+        
+        // 最后一部分可能是不完整的行，保留回缓冲区
+        receiveBuffer = lines.pop() || '';
+        
+        // 处理完整的行
+        for (let line of lines) {
+            processCompleteLine(line);
+        }
+    }
+
+    // 串口核心
+    async function connect() {
+        if (isConnected) { await disconnect(); return; }
+        if (!('serial' in navigator)) { 
+            addSystemMessage("❌ 浏览器不支持 Web Serial API"); 
+            return; 
+        }
+        const baud = parseInt(baudRateSelect.value);
+        const dataBits = parseInt(dataBitsSelect.value);
+        const stopBits = parseInt(stopBitsSelect.value);
+        let parity = paritySelect.value;
+        try {
+            const selectedPort = await navigator.serial.requestPort();
+            await selectedPort.open({ baudRate: baud, dataBits, stopBits, parity });
+            port = selectedPort;
+            isConnected = true;
+            
+            // 重置接收缓冲区
+            receiveBuffer = '';
+            
+            const encoder = new TextEncoderStream();
+            encoder.readable.pipeTo(port.writable);
+            writer = encoder.writable.getWriter();
+            if (port.readable) {
+                reader = port.readable.getReader();
+                readLoop();
+            }
+            updateUIForConnected(true);
+            addSystemMessage(`✅ 已连接 (${baud}bps)`);
+        } catch(err) {
+            if (err.name !== 'NotFoundError') addSystemMessage(`连接失败: ${err.message}`);
+            await disconnect();
+        }
+    }
+
+    async function disconnect() {
+        if (reader) { try { reader.cancel(); } catch(e){} reader = null; }
+        if (writer) { try { await writer.close(); } catch(e){} writer = null; }
+        if (port?.writable) { try { await port.close(); } catch(e){} }
+        port = null; isConnected = false;
+        receiveBuffer = ''; // 清空缓冲区
+        updateUIForConnected(false);
+        addSystemMessage("🔌 已断开");
+    }
+
+    async function readLoop() {
+        if (!port || !isConnected) return;
+        const decoder = new TextDecoder();
+        try {
+            while (port && isConnected && reader) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (value) {
+                    const chunk = decoder.decode(value, { stream: true });
+                    // 使用带缓冲区的处理方式
+                    handleReceivedChunk(chunk);
+                }
+            }
+        } catch(err) { 
+            if (isConnected) addSystemMessage(`读取异常: ${err.message}`); 
+        }
+        finally { if(reader) { reader.releaseLock(); reader = null; } }
+    }
+
+    async function sendData(text) {
+        if (!isConnected || !writer) { addSystemMessage("串口未连接"); return false; }
+        try {
+            await writer.write(text + "\n");
+            addSentMessage(text);
+            return true;
+        } catch(err) { 
+            addSystemMessage(`发送失败: ${err.message}`); 
+            return false; 
+        }
+    }
+
+    function updateUIForConnected(connected) {
+        if (connected) {
+            connectBtn.textContent = "断开";
+            connectBtn.classList.remove("disconnected");
+            connectBtn.classList.add("connected");
+            statusLed.classList.add("green");
+            statusText.innerText = "已连接";
+        } else {
+            connectBtn.textContent = "连接";
+            connectBtn.classList.remove("connected");
+            connectBtn.classList.add("disconnected");
+            statusLed.classList.remove("green");
+            statusText.innerText = "未连接";
+        }
+    }
+
+    // 模式切换 - 只切换滚动区域内容，底部输入栏保持不变
+    function switchMode() {
+        if (radioDialog.checked) {
+            dialogContent.style.display = "block";
+            chartContent.style.display = "none";
+        } else {
+            dialogContent.style.display = "none";
+            chartContent.style.display = "block";
+            if (!chartInstance) {
+                const dom = document.getElementById('echartGraph');
+                if (dom) {
+                    chartInstance = echarts.init(dom);
+                    chartInstance.setOption({
+                        tooltip: { trigger: 'axis' },
+                        legend: { left: 'left' },
+                        xAxis: { type: 'category', name: '采样点' },
+                        yAxis: { type: 'value' }
+                    });
+                    updateChart();
+                }
+            } else {
+                updateChart();
+            }
+        }
+    }
+
+    // 初始化
+    function init() {
+        connectBtn.onclick = connect;
+        sendMsgBtn.onclick = () => { 
+            const txt = messageInput.value.trim(); 
+            if (txt && isConnected) sendData(txt); 
+            else if (!isConnected) addSystemMessage("请先连接串口"); 
+        };
+        clearDialogBtn.onclick = () => { 
+            messageListDiv.innerHTML = '<div class="msg-bubble msg-system">📋 对话记录已清空</div>'; 
+        };
+        radioDialog.addEventListener('change', switchMode);
+        radioChart.addEventListener('change', switchMode);
+        clearChartBtn.onclick = resetChartData;
+        addFieldBtn.onclick = addNewField;
+        resetDefaultFieldsBtn.onclick = resetDefaultFields;
+        
+        resetDefaultFields();
+        switchMode();
+        addSystemMessage("就绪 · 点击「连接」弹出串口选择窗口");
+    }
+    init();
+</script>
+</body>
+</html>
